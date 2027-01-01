@@ -41,6 +41,7 @@ function createExtension(
   const alarmEvents = makeEvent();
   const removedTabs = makeEvent();
   const popupMessages = makeEvent();
+  const intervals = [];
   const action = {
     badge: "",
     async setBadgeText({ text }, callback) {
@@ -59,6 +60,7 @@ function createExtension(
     warnings: []
   };
   let collectionActive = collectionInitiallyActive;
+  let collectionStatus = "Ready";
   let release = initialRelease;
 
   function respond(value, callback) {
@@ -127,11 +129,19 @@ function createExtension(
       );
     },
     sendMessage(_tabId, message, callback) {
-      let response = { ok: true, state: { active: collectionActive, status: "Ready" } };
+      let response = {
+        ok: true,
+        state: { active: collectionActive, status: collectionStatus }
+      };
       if (message.action === "startCollection") {
         counters.collectionStarts += 1;
         collectionActive = true;
-        response = { ok: true, collection: { complete: true, followers: [], following: [] } };
+        collectionStatus = "Saved 0 followers and 0 following.";
+        response = {
+          ok: true,
+          collection: { complete: true, followers: [], following: [] }
+        };
+        collectionActive = false;
       } else if (message.action === "stop") {
         counters.stopRequests += 1;
         response = { ok: true };
@@ -198,7 +208,9 @@ function createExtension(
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
     },
-    setInterval() {},
+    setInterval(callback) {
+      intervals.push(callback);
+    },
     setTimeout,
     clearTimeout,
     AbortController
@@ -255,6 +267,10 @@ function createExtension(
     },
     async fireRuntimeMessage(message) {
       await runtimeMessages.fire(message, {}, () => {});
+    },
+    async refreshPopupStatus() {
+      await Promise.all(intervals.map((callback) => callback()));
+      await new Promise((resolve) => setImmediate(resolve));
     }
   };
 }
@@ -280,8 +296,15 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(extension.counters.collectionStarts, 0);
     assert.match(
       extension.elements.get("status").textContent,
-      /local service is not running.*Start service/i
+      /desktop service is stopped.*no collection was started or saved.*Collection service.*Start service/i
     );
+    const errorStatus = extension.elements.get("status").textContent;
+    await extension.refreshPopupStatus();
+    await extension.fireRuntimeMessage({
+      action: "collectionState",
+      state: { active: false, status: "Ready to collect the current profile." }
+    });
+    assert.equal(extension.elements.get("status").textContent, errorStatus);
   });
 
   test(`${family}: stop is disabled immediately and remains pending until collection ends`, async () => {
@@ -305,6 +328,19 @@ for (const family of ["chrome", "firefox"]) {
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(stop.disabled, true);
     assert.equal(extension.elements.get("start").disabled, false);
+  });
+
+  test(`${family}: successful collection automatically disables Stop without a stop request`, async () => {
+    const extension = createExtension(family, null);
+    await extension.installPopup();
+
+    await extension.elements.get("start").listeners.click();
+
+    assert.equal(extension.counters.collectionStarts, 1);
+    assert.equal(extension.counters.stopRequests, 0);
+    assert.equal(extension.elements.get("stop").disabled, true);
+    assert.equal(extension.elements.get("start").disabled, false);
+    assert.match(extension.elements.get("status").textContent, /Saved 0 followers and 0 following/);
   });
 
   test(`${family}: newer release shows badge and popup banner; dismissal and toggle work`, async () => {

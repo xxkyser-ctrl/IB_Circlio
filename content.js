@@ -11,6 +11,7 @@ const ext = globalThis.browser ?? globalThis.chrome;
   ]);
   const NO_NEW_USER_WAIT_MS = 5000;
   const MAX_EXACT_COUNT_STALLS = 12;
+  const MAX_NEAR_TARGET_STALLS = 25;
   const END_OF_LIST_CONFIRMATION_STALLS = 3;
   const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -41,6 +42,20 @@ const ext = globalThis.browser ?? globalThis.chrome;
   function findDialog() {
     const dialog = document.querySelector('div[role="dialog"]');
     return dialog;
+  }
+
+  function highestResolutionImageUrl(image) {
+    const candidates = (image.srcset || "")
+      .split(",")
+      .map((candidate) => {
+        const match = candidate.trim().match(/^(\S+)(?:\s+([\d.]+)(w|x))?$/);
+        return match
+          ? { url: match[1], resolution: Number(match[2]) || 1 }
+          : null;
+      })
+      .filter(Boolean);
+    candidates.sort((left, right) => right.resolution - left.resolution);
+    return candidates[0]?.url || image.src;
   }
 
   function findScrollContainer(dialog) {
@@ -93,7 +108,8 @@ const ext = globalThis.browser ?? globalThis.chrome;
         candidate.src &&
         (!candidate.alt || candidate.alt.toLowerCase().includes(username))
       ) || images.find((candidate) => candidate.src);
-      if (username && image && image.src && !avatars[username]) avatars[username] = image.src;
+      const imageUrl = image && highestResolutionImageUrl(image);
+      if (username && imageUrl && !avatars[username]) avatars[username] = imageUrl;
     }
     return added;
   }
@@ -164,9 +180,12 @@ const ext = globalThis.browser ?? globalThis.chrome;
 
         stalledScrolls += 1;
         const reachedMinimum = targetCount === null || users.size >= targetCount;
-        const allowedStalls = exactTarget || !reachedMinimum
-          ? MAX_EXACT_COUNT_STALLS
-          : END_OF_LIST_CONFIRMATION_STALLS;
+        const allowedStalls = exactTarget && targetCount !== null &&
+          targetCount - users.size <= 2
+          ? MAX_NEAR_TARGET_STALLS
+          : exactTarget || !reachedMinimum
+            ? MAX_EXACT_COUNT_STALLS
+            : END_OF_LIST_CONFIRMATION_STALLS;
         if (stalledScrolls >= allowedStalls) {
           if (targetCount !== null && !reachedMinimum) {
             const expected = exactTarget
@@ -177,9 +196,23 @@ const ext = globalThis.browser ?? globalThis.chrome;
               "No new usernames after scrolling and retrying. The snapshot is partial."
             );
             error.collectedUsernames = [...users].sort();
+            error.countMismatch = {
+              listType,
+              collected: users.size,
+              expected: targetCount,
+              exact: exactTarget
+            };
             throw error;
           }
           break;
+        }
+
+        if (exactTarget && targetCount !== null && targetCount - users.size <= 2) {
+          sendCollectionState(
+            true,
+            `Waiting for Instagram to load ${listType}: ${users.size} of ${targetCount} collected (retry ${stalledScrolls}/${allowedStalls})`,
+            { listType, count: users.size, attempts }
+          );
         }
 
         const recoveryDialog = findDialog();
@@ -191,6 +224,13 @@ const ext = globalThis.browser ?? globalThis.chrome;
           .filter((link) => usernameFromHref(link.getAttribute("href")));
         const lastLink = visibleLinks[visibleLinks.length - 1];
         lastLink?.scrollIntoView({ block: "end" });
+        const retreat = Math.max(
+          40, Math.floor(Math.max(recoveryContainer.clientHeight, 100) * 0.75)
+        );
+        recoveryContainer.scrollTop = Math.max(
+          0, recoveryContainer.scrollTop - retreat
+        );
+        recoveryContainer.dispatchEvent(new Event("scroll", { bubbles: true }));
         const recoveryStep = Math.max(
           240, Math.floor(Math.max(recoveryContainer.clientHeight, 300) * 0.85)
         );
@@ -418,6 +458,7 @@ const ext = globalThis.browser ?? globalThis.chrome;
         following: headerTotalLabel("following")
       }
     };
+    let finalStatus = "Collection stopped. Partial snapshot saved.";
     try {
       for (const listType of ["followers", "following"]) {
         if (state.stopRequested) break;
@@ -444,9 +485,17 @@ const ext = globalThis.browser ?? globalThis.chrome;
           const expected = !exactHeaderTotal
             ? `at least ${headerTotalCount}`
             : `${headerTotalCount}`;
-          throw new Error(
+          const error = new Error(
             `Only ${result[listType].length} ${listType} were collected, but the profile shows ${expected}. The snapshot is partial; try again after the list finishes loading.`
           );
+          error.collectedUsernames = result[listType];
+          error.countMismatch = {
+            listType,
+            collected: result[listType].length,
+            expected: headerTotalCount,
+            exact: exactHeaderTotal
+          };
+          throw error;
         }
         await closeDialog();
         await sleep(500);
@@ -461,11 +510,32 @@ const ext = globalThis.browser ?? globalThis.chrome;
           // Keep the partial result even if Instagram leaves the dialog mounted.
         }
       }
+      if (error.countMismatch && typeof globalThis.confirm === "function") {
+        const { listType, collected, expected } = error.countMismatch;
+        const accepted = globalThis.confirm(
+          `Instagram shows ${expected} ${listType}, but IB Circlio collected ${collected}.\n\n` +
+          "Save this snapshot as COMPLETE anyway? It will be used for comparisons, " +
+          "but the missing account name cannot be recovered and your comparisons may be inaccurate.\n\n" +
+          "Choose OK for complete, or Cancel to keep it partial."
+        );
+        if (accepted) {
+          result.complete = true;
+          result.error = null;
+        }
+      }
     }
     if (state.stopRequested) result.complete = false;
     if (result.error) result.complete = false;
 
     try {
+      const savingStatus = result.complete
+        ? `Both lists collected (${result.followers.length} followers, ${result.following.length} following). Saving snapshot...`
+        : `Collection finished with ${result.followers.length} followers and ${result.following.length} following. Saving partial snapshot...`;
+      await sendCollectionState(true, savingStatus, {
+        phase: "saving",
+        followers: result.followers.length,
+        following: result.following.length
+      });
       const saveResponse = await sendRuntimeMessage({
         action: "saveCollection",
         collection: {
@@ -490,7 +560,7 @@ const ext = globalThis.browser ?? globalThis.chrome;
         : collection.complete
           ? `Saved ${collection.followers.length} followers and ${collection.following.length} following.`
           : "Collection stopped. Partial snapshot saved.";
-      sendCollectionState(false, status);
+      finalStatus = status;
       return {
         ...result,
         collection,
@@ -498,17 +568,18 @@ const ext = globalThis.browser ?? globalThis.chrome;
         error: result.error || null
       };
     } catch (error) {
-      sendCollectionState(false, `Collection failed: ${error.message}`);
+      finalStatus = `Collection failed: ${error.message}`;
       throw error;
     } finally {
       state.running = false;
+      await sendCollectionState(false, finalStatus);
     }
   }
 
   function sendCollectionState(active, status, details = {}) {
     state.running = active;
     state.status = status;
-    sendRuntimeMessage({
+    return sendRuntimeMessage({
       action: "collectionState",
       state: { active, status, ...details }
     }).catch(() => {});

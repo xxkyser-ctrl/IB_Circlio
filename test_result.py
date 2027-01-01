@@ -67,6 +67,75 @@ class SnapshotReportTests(unittest.TestCase):
             self.assertEqual(child.photo, (True, image))
             photo_image.assert_called_once_with(file=str(png_path), master=root)
 
+    def test_profile_avatar_preview_decodes_and_retains_image(self):
+        class FakeTree:
+            def identify_region(self, _x, _y):
+                return "tree"
+
+            def identify_row(self, _y):
+                return "account-row"
+
+        class FakeWindow:
+            def __init__(self, _root):
+                self.bindings = {}
+
+            def title(self, value):
+                self.window_title = value
+
+            def configure(self, **_kwargs):
+                pass
+
+            def transient(self, _root):
+                pass
+
+            def resizable(self, *_args):
+                pass
+
+            def bind(self, sequence, callback, **_kwargs):
+                self.bindings[sequence] = callback
+
+        labels = []
+
+        class FakeLabel:
+            def __init__(self, _window, **kwargs):
+                self.image = kwargs["image"]
+                labels.append(self)
+
+            def pack(self, **_kwargs):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            image_path = Path(directory) / "avatar.jpg"
+            image_path.write_bytes(b"fixture")
+            tree = FakeTree()
+            app = object.__new__(result_gui.CirclioReportApp)
+            app.avatar_paths_by_item = {(tree, "account-row"): str(image_path)}
+            app.data_dir = Path(directory)
+            app.app_directory = directory
+            app.root = object()
+            app.avatar_window = None
+            decoded_image = object()
+            photo = object()
+            window = FakeWindow(app.root)
+            event = SimpleNamespace(x=10, y=10)
+
+            with (
+                patch("result_gui.encryption.read_avatar", return_value=b"image"),
+                patch("result_gui.Image.open") as image_open,
+                patch("result_gui.ImageOps.contain", return_value=decoded_image),
+                patch("result_gui.ImageTk.PhotoImage", return_value=photo),
+                patch("result_gui.tk.Toplevel", return_value=window),
+                patch("result_gui.ttk.Label", FakeLabel),
+                patch("result_gui.apply_app_icon"),
+            ):
+                image_open.return_value.__enter__.return_value.convert.return_value = decoded_image
+                result_gui.CirclioReportApp._open_avatar(app, event, tree)
+
+            self.assertIs(app.avatar_window, window)
+            self.assertEqual(window.window_title, "Profile picture")
+            self.assertIs(labels[0].image, photo)
+            self.assertEqual(set(window.bindings), {"<Escape>", "<Destroy>"})
+
     def test_overview_mousewheel_scrolls_dashboard_and_recent_snapshots(self):
         class FakeWidget:
             def __init__(self, path):

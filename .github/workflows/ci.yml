@@ -29,4 +29,6 @@ jobs:
       - name: Audit Python dependencies
         run: |
           py -3 -m pip install pip-audit
-          py -3 -m pip_audit -r requirements-build.txt
+          # This crash requires Pillow ImageMath on a mode-I TIFF; IB Circlio
+          # does not use ImageMath and only accepts JPEG, PNG, WebP, or GIF avatars.
+          py -3 -m pip_audit -r requirements-build.txt --ignore-vuln CVE-2026-137940
