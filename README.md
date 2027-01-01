@@ -1,18 +1,18 @@
 # IB Circlio
 
-**A local-first Windows app and browser extension for tracking Instagram follower and following lists over time.**
+**A local-first Windows app and browser extension for tracking visible Instagram follower and following lists over time.**
 
 [![Latest release](https://img.shields.io/github/v/release/xxkyser-ctrl/IB_Circlio)](https://github.com/xxkyser-ctrl/IB_Circlio/releases/latest)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-3766A3)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-IB Circlio collects the Followers and Following lists visible on a profile in your signed-in browser, saves timestamped snapshots to your PC, and helps you review changes and export reports. Collection history stays on your PC; IB Circlio has no cloud account or hosted data service. `IB_Circlio` is the repository and project-site identifier.
+IB Circlio can collect the Followers and Following lists of any public Instagram profile, or a private profile your signed-in account follows, when Instagram makes those lists visible to your account. Some profiles hide or restrict their lists; IB Circlio cannot collect lists Instagram does not let your account view. It saves timestamped snapshots to your PC and helps you review changes and export reports. Collection history stays on your PC; IB Circlio has no cloud account or hosted data service. `IB_Circlio` is the repository and project-site identifier.
 
 [Project website](https://xxkyser-ctrl.github.io/IB_Circlio/) · [Latest release](https://github.com/xxkyser-ctrl/IB_Circlio/releases/latest) · [Source code](https://github.com/xxkyser-ctrl/IB_Circlio)
 
 ## What it does
 
-- Collects Followers and Following from the profile lists rendered in Instagram, scrolling as the page loads more accounts.
+- Collects Followers and Following from any public profile, or a private profile your account follows, when Instagram makes the lists visible; it scrolls as Instagram loads more accounts.
 - Saves complete and partial collections locally. A first complete collection is the baseline; later complete collections can show accounts added to or removed from either list.
 - Lets you browse and search saved lists, compare any two complete snapshots, and review changes at the collection times they were observed.
 - Shows overview totals, relationship categories, and best-effort profile-picture history when image URLs are available.
@@ -46,7 +46,7 @@ The service listens on `127.0.0.1` and stores data on the same PC. The desktop a
 
 ## Installation
 
-IB Circlio is intended for Windows. Download the single [all-in-one Windows ZIP](https://github.com/xxkyser-ctrl/IB_Circlio/releases/latest/download/IB-Circlio-1.1.2-windows.zip). It contains the portable app, quick-start instructions, and extensions for Chromium browsers and Firefox. You do not need to choose or download a separate extension package, and the app does not require Python.
+IB Circlio is intended for Windows. Download the single [all-in-one Windows ZIP](https://github.com/xxkyser-ctrl/IB_Circlio/releases/latest/download/IB-Circlio-1.1.3-windows.zip). It contains the portable app, quick-start instructions, and extensions for Chromium browsers and Firefox. You do not need to choose or download a separate extension package, and the app does not require Python.
 
 1. Download the ZIP and choose **Extract All** in File Explorer. The extracted folder contains `ib_circlio.exe` and `INSTALL.txt` at its top level.
 2. Start `ib_circlio.exe`. In the **Collection service** tab, select **Start service** and wait for **Running**.
@@ -149,7 +149,7 @@ Use `--data-dir "<path>"` to reset a specific data directory. The utility requir
 
 The local service binds to loopback, validates the `Host` and browser `Origin`, and requires the local token for protected routes. Avatar downloads are limited to HTTPS Instagram/Facebook CDN hosts and verified image content. See [SECURITY.md](SECURITY.md) for the security model and release checklist.
 
-IB Circlio only collects accounts visible to the signed-in browser and depends on Instagram's rendered page, loading behavior, and rate limits. It cannot infer historical changes before the first snapshot. Profile-picture capture is best-effort. Use the extension in accordance with Instagram's terms and applicable law.
+IB Circlio can collect lists from any public Instagram profile or a private profile your signed-in account follows, but only when Instagram makes the lists visible to your account. Some profiles hide or restrict their lists; IB Circlio cannot access or collect those lists. Collection also depends on Instagram's rendered page, loading behavior, and rate limits. It cannot infer historical changes before the first snapshot. Profile-picture capture is best-effort. Use the extension in accordance with Instagram's terms and applicable law.
 
 IB Circlio is an independent project and is not affiliated with, endorsed by, or sponsored by Instagram or Meta.
 
@@ -160,7 +160,7 @@ Released under the MIT License. See [LICENSE](LICENSE). Third-party software is 
 The all-in-one Windows ZIP is accompanied by `SHA256SUMS.txt`. After downloading, compare the file's SHA-256 digest with its line in the checksum file. For example:
 
 ```powershell
-Get-FileHash .\IB-Circlio-1.1.2-windows.zip -Algorithm SHA256
+Get-FileHash .\IB-Circlio-1.1.3-windows.zip -Algorithm SHA256
 ```
 
 The `VERSION` constant in `version.py` is the source version for the desktop app, local service, and portable build; the build synchronizes both packaged browser manifests to it.

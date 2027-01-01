@@ -4,6 +4,11 @@ This single ZIP contains the desktop app and extensions for Chromium browsers
 (Chrome, Edge, Brave, and similar) and Firefox. You do not need to download
 another IB Circlio file or install Python.
 
+You can collect lists from any public Instagram profile, or from a private
+profile your signed-in account follows, only when Instagram makes the lists
+visible to your account. Some profiles hide or restrict their lists; IB Circlio
+cannot collect lists that Instagram does not let your account view.
+
 1. Extract the ZIP
    In File Explorer, right-click the downloaded ZIP and choose "Extract All".
    Open the extracted folder. You should see ib_circlio.exe and this guide.

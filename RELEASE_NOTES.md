@@ -1,3 +1,10 @@
+# IB Circlio v1.1.3
+
+## What's new
+
+- Clarify in the app listing, website, and all 14 website languages that collections work for public profiles and private profiles the signed-in account follows, only when Instagram makes the lists visible.
+- Explain that hidden or restricted lists are not accessible to IB Circlio.
+
 # IB Circlio v1.1.2
 
 ## What's new

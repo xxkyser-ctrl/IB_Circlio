@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "IB Circlio",
-  "version": "1.1.2",
-  "description": "Track Instagram follower and following changes locally with SQLite.",
+  "version": "1.1.3",
+  "description": "Track visible lists on public Instagram profiles or private profiles you follow, when Instagram makes them available to your account.",
   "icons": {
     "16": "icons/ib-16.png",
     "32": "icons/ib-32.png",
