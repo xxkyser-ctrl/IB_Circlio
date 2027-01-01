@@ -13,9 +13,10 @@ class FakeEvent {
 }
 
 class FakeLink {
-  constructor(username, row) {
+  constructor(username, row, image = null) {
     this.href = `https://www.instagram.com/${username}/`;
     this.row = row;
+    this.image = image;
     this.offsetParent = {};
     this.parentElement = { parentElement: row };
   }
@@ -25,8 +26,8 @@ class FakeLink {
     return null;
   }
 
-  querySelectorAll() {
-    return [];
+  querySelectorAll(selector) {
+    return selector === "img[src]" && this.image ? [this.image] : [];
   }
 
   closest() {
@@ -101,7 +102,9 @@ function makeHarness(family, {
   scrollableDecoy = false,
   scrollableRows = false,
   ignoredBottomScrolls = 0,
-  visibleLinkCount = 10
+  confirmMismatchChoice = false,
+  visibleLinkCount = 10,
+  avatarSrcsets = {}
 }) {
   const lists = {
     followers: new FakeList(followerCount, 40, delayedPageMs),
@@ -110,8 +113,10 @@ function makeHarness(family, {
   let currentList = null;
   let dialog = null;
   let savedCollection = null;
+  const collectionStates = [];
   let clock = 0;
   const listeners = [];
+  let mismatchConfirmationCount = 0;
   let schedule;
   const profileLinks = {
     followers: makeProfileLink("followers", followerCount, followerHeader),
@@ -178,9 +183,18 @@ function makeHarness(family, {
               scrollTop: 0,
               querySelectorAll: () => []
             };
-            const link = new FakeLink(username, row);
-            row.querySelectorAll = (selector) =>
-              selector === "a[href]" ? [link] : [];
+            const image = avatarSrcsets[username]
+              ? {
+                  src: avatarSrcsets[username].fallback,
+                  srcset: avatarSrcsets[username].srcset,
+                  alt: username
+                }
+              : null;
+            const link = new FakeLink(username, row, image);
+            row.querySelectorAll = (selector) => {
+              if (selector === "a[href]") return [link];
+              return selector === "img[src]" && image ? [image] : [];
+            };
             return link;
           });
         container.querySelectorAll = (selector) =>
@@ -229,6 +243,9 @@ function makeHarness(family, {
     },
     sendMessage(message, callback) {
       let response = { ok: true };
+      if (message.action === "collectionState") {
+        collectionStates.push(message.state);
+      }
       if (message.action === "saveCollection") {
         savedCollection = message.collection;
         response = {
@@ -262,6 +279,11 @@ function makeHarness(family, {
       pathname: "/example/"
     },
     URL,
+    Event: FakeEvent,
+    confirm() {
+      mismatchConfirmationCount += 1;
+      return confirmMismatchChoice;
+    },
     HTMLElement: FakeCloseButton,
     WheelEvent: FakeEvent,
     MouseEvent: FakeEvent,
@@ -287,6 +309,12 @@ function makeHarness(family, {
     get savedCollection() {
       return savedCollection;
     },
+    get collectionStates() {
+      return collectionStates;
+    },
+    get mismatchConfirmationCount() {
+      return mismatchConfirmationCount;
+    },
     get elapsed() {
       return clock;
     },
@@ -305,6 +333,27 @@ function makeHarness(family, {
 }
 
 for (const family of ["chrome", "firefox"]) {
+  test(`${family}: saves the highest-resolution profile image from srcset`, async () => {
+    const extension = makeHarness(family, {
+      followerCount: 3,
+      followingCount: 2,
+      avatarSrcsets: {
+        fixture_0000: {
+          fallback: "https://cdn.instagram.com/avatar-150.jpg",
+          srcset: "https://cdn.instagram.com/avatar-150.jpg 150w, https://cdn.instagram.com/avatar-640.jpg 640w"
+        }
+      }
+    });
+
+    const response = await extension.startCollection();
+
+    assert.equal(response.ok, true);
+    assert.equal(
+      extension.savedCollection.avatars.fixture_0000,
+      "https://cdn.instagram.com/avatar-640.jpg"
+    );
+  });
+
   test(`${family}: waits for delayed pages after one scroll before saving a complete snapshot`, async () => {
     const extension = makeHarness(family, {
       followerCount: 30,
@@ -318,6 +367,11 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(response.collection.complete, true, response.error || "snapshot was incomplete");
     assert.equal(extension.savedCollection.followers.length, 30);
     assert.equal(extension.savedCollection.following.length, 230);
+    assert.ok(extension.collectionStates.some((state) =>
+      state.active && state.phase === "saving"
+    ));
+    assert.equal(extension.collectionStates.at(-1).active, false);
+    assert.match(extension.collectionStates.at(-1).status, /^Saved 30 followers and 230 following/);
     assert.deepEqual(
       Array.from(extension.savedCollection.followers).sort(),
       extension.lists.followers.users
@@ -348,6 +402,8 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(response.collection.error, response.error);
     assert.equal(extension.savedCollection.error, response.error);
     assert.equal(extension.savedCollection.following.length, 122);
+    assert.equal(extension.mismatchConfirmationCount, 1);
+    assert.equal(extension.collectionStates.at(-1).active, false);
   });
 
   test(`${family}: stops at an exact profile total instead of collecting trailing rows`, async () => {
@@ -377,10 +433,31 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(response.ok, true);
     assert.equal(response.collection.complete, false);
     assert.equal(extension.savedCollection.followers.length, 433);
+    assert.equal(extension.collectionStates.at(-1).active, false);
+    assert.match(extension.collectionStates.at(-1).status, /^Partial snapshot saved:/);
     assert.match(
       response.error,
       /Only 433 followers were collected; Instagram shows 434/i
     );
+  });
+
+  test(`${family}: explicitly lets the user accept a count mismatch as complete`, async () => {
+    const extension = makeHarness(family, {
+      followerCount: 30,
+      followingCount: 122,
+      followingHeader: "200+ following",
+      confirmMismatchChoice: true
+    });
+
+    const response = await extension.startCollection();
+
+    assert.equal(response.ok, true);
+    assert.equal(extension.mismatchConfirmationCount, 1);
+    assert.equal(response.collection.complete, true);
+    assert.equal(extension.savedCollection.following.length, 122);
+    assert.equal(extension.savedCollection.error, null);
+    assert.equal(extension.collectionStates.at(-1).active, false);
+    assert.match(extension.collectionStates.at(-1).status, /^Saved 30 followers and 122 following/);
   });
 
   test(`${family}: collects 434 accounts when only 14 are initially visible`, async () => {
@@ -404,10 +481,10 @@ for (const family of ["chrome", "firefox"]) {
 
   test(`${family}: retries bottom scrolling until the exact Instagram total is collected`, async () => {
     const extension = makeHarness(family, {
-      followerCount: 134,
-      followingCount: 3,
-      followerHeader: "134 followers",
-      ignoredBottomScrolls: 2,
+      followerCount: 3,
+      followingCount: 87,
+      followingHeader: "87 following",
+      ignoredBottomScrolls: 15,
       visibleLinkCount: 14
     });
 
@@ -415,10 +492,10 @@ for (const family of ["chrome", "firefox"]) {
 
     assert.equal(response.ok, true);
     assert.equal(response.collection.complete, true, response.error || "snapshot was incomplete");
-    assert.equal(extension.savedCollection.followers.length, 134);
+    assert.equal(extension.savedCollection.following.length, 87);
     assert.deepEqual(
-      Array.from(extension.savedCollection.followers).sort(),
-      extension.lists.followers.users
+      Array.from(extension.savedCollection.following).sort(),
+      extension.lists.following.users
     );
   });
 

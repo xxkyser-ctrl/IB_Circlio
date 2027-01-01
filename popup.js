@@ -7,6 +7,7 @@ const updatesCheckbox = document.getElementById("check-updates");
 let availableReleaseVersion = "";
 let availableReleaseUrl = "";
 let stopPending = false;
+let persistentStatus = "";
 
 function extensionCall(target, method, ...args) {
   if (globalThis.browser) return Promise.resolve(target[method](...args));
@@ -75,12 +76,14 @@ async function refreshCollectionState() {
     const active = Boolean(response.state.active);
     if (!active) stopPending = false;
     setBusy(active);
-    if (!stopPending) {
+    if (!stopPending && !persistentStatus) {
       setStatus(response.state.status || "Ready to collect the current profile.");
     }
   } catch (error) {
     setBusy(stopPending);
-    if (!stopPending) setStatus(`Status unavailable: ${error.message}`);
+    if (!stopPending && !persistentStatus) {
+      setStatus(`Status unavailable: ${error.message}`);
+    }
   }
 }
 
@@ -113,6 +116,7 @@ async function refreshUpdateState() {
 
 async function startCollection() {
   if (startButton.disabled) return;
+  persistentStatus = "";
   stopPending = false;
   setBusy(true);
   let collectionError = null;
@@ -141,7 +145,12 @@ async function startCollection() {
     collectionError = error.message;
   } finally {
     await refreshCollectionState();
-    if (collectionError) setStatus(`Collection error: ${collectionError}`);
+    if (collectionError) {
+      persistentStatus = /local service is not running/i.test(collectionError)
+        ? "IB Circlio's desktop service is stopped. No collection was started or saved. Open the desktop app, choose Collection service, click Start service, then try again."
+        : `Collection error: ${collectionError}`;
+      setStatus(persistentStatus);
+    }
   }
 }
 
@@ -158,7 +167,8 @@ stopButton.addEventListener("click", async () => {
   } catch (error) {
     stopPending = false;
     await refreshCollectionState();
-    setStatus(error.message);
+    persistentStatus = `Could not stop collection: ${error.message}`;
+    setStatus(persistentStatus);
   }
 });
 document.getElementById("feedback").addEventListener("click", () => {
@@ -198,7 +208,9 @@ updatesCheckbox.addEventListener("change", async () => {
 });
 ext.runtime.onMessage.addListener((message) => {
   if (message.action === "scanProgress" || message.action === "collectionProgress") {
-    setStatus(message.message || `Scanning ${message.listType}: ${message.count} collected`);
+    if (!persistentStatus) {
+      setStatus(message.message || `Scanning ${message.listType}: ${message.count} collected`);
+    }
   }
   if (message.action === "collectionState" || message.action === "scanProgress" ||
       message.action === "collectionProgress") {

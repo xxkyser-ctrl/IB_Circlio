@@ -1,3 +1,19 @@
+# IB Circlio v1.1.2
+
+## What's new
+
+- Prefer the highest-resolution profile picture URL Instagram provides for each account, and open saved profile pictures with a single click in the desktop app.
+- Show an explicit saving status after collection and keep the Stop control disabled until saving is complete.
+- Keep local-service startup errors visible and explain how to start the service before retrying.
+- Offer a clear choice when Instagram's displayed count still differs from the collected list: save as partial, or explicitly accept a complete snapshot with a warning.
+- Continue bounded retries when a slowly loading list is close to its Instagram count, reducing false incomplete results.
+
+## Important notes
+
+- Instagram only provides the image sizes exposed for each account; IB Circlio cannot add detail that is absent from the source image. Previously saved snapshots are not automatically re-downloaded.
+- Switching apps or browser tabs after the extension says it is saving does not interrupt the local save. Keep the Instagram profile tab open during collection because leaving it can interrupt list scanning.
+- Accepting a count mismatch as complete may make later comparisons inaccurate; the missing account name cannot be recovered by that choice.
+
 # IB Circlio v1.1.1
 
 ## What's new

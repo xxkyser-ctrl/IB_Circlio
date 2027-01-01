@@ -1309,7 +1309,10 @@ class CirclioReportApp:
         tree.tag_configure("both", background="#eee8ff", foreground="#5935a6")
         tree.tag_configure("followers-only", background="#e4f1ff", foreground="#205b9d")
         tree.tag_configure("following-only", background="#e4f7ec", foreground="#187647")
-        tree.bind("<Double-1>", lambda event, table=tree: self._open_avatar(event, table))
+        tree.bind(
+            "<ButtonRelease-1>",
+            lambda event, table=tree: self._open_avatar(event, table),
+        )
         return tree
 
     def _open_snapshot_context_menu(self, event):
@@ -1414,8 +1417,10 @@ class CirclioReportApp:
             return
         item = tree.identify_row(event.y)
         image_path = self.avatar_paths_by_item.get((tree, item))
-        if not image_path or not Path(image_path).is_file():
-            return
+        if not image_path:
+            return self._error("No saved profile image is available for this account.")
+        if not Path(image_path).is_file():
+            return self._error(f"The saved profile image is missing:\n{image_path}")
         try:
             with Image.open(
                 io.BytesIO(encryption.read_avatar(image_path, self.data_dir))
