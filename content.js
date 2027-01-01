@@ -10,6 +10,8 @@ const ext = globalThis.browser ?? globalThis.chrome;
     "accounts", "direct", "explore", "reel", "reels", "stories", "p", "tv", "create"
   ]);
   const NO_NEW_USER_WAIT_MS = 5000;
+  const MAX_EXACT_COUNT_STALLS = 12;
+  const END_OF_LIST_CONFIRMATION_STALLS = 3;
   const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
   function sendRuntimeMessage(message) {
@@ -96,22 +98,26 @@ const ext = globalThis.browser ?? globalThis.chrome;
     return added;
   }
 
-  async function scanDialog(listType, avatars, targetCount = null) {
+  async function scanDialog(
+    listType, avatars, targetCount = null, exactTarget = false
+  ) {
     const dialog = findDialog();
     if (!dialog) throw new Error(`${listType} dialog not detected.`);
     if (targetCount === 0) return [];
     const users = new Set();
     let attempts = 0;
-    let finalRecoveryAttempted = false;
+    let stalledScrolls = 0;
+    let waitedForIdle = false;
 
     while (!state.stopRequested && attempts < 400) {
       const liveDialog = findDialog();
       if (!liveDialog) throw new Error(`${listType} dialog closed during scan.`);
       const container = findScrollContainer(liveDialog);
-      const addedBeforeScroll = extractUsernames(
-        liveDialog, users, avatars, targetCount
+      const usersBeforeScroll = users.size;
+      extractUsernames(
+        liveDialog, users, avatars, exactTarget ? targetCount : null
       );
-      if (targetCount !== null && users.size >= targetCount) break;
+      if (exactTarget && targetCount !== null && users.size >= targetCount) break;
       const step = Math.max(240, Math.floor(Math.max(container.clientHeight, 300) * 0.85));
       const accountLinks = [...liveDialog.querySelectorAll("a[href]")]
         .filter((link) => usernameFromHref(link.getAttribute("href")));
@@ -128,48 +134,83 @@ const ext = globalThis.browser ?? globalThis.chrome;
       const refreshedDialog = findDialog();
       if (!refreshedDialog) throw new Error(`${listType} dialog closed during scan.`);
       const refreshedContainer = findScrollContainer(refreshedDialog);
-      const addedAfterScroll = extractUsernames(
-        refreshedDialog, users, avatars, targetCount
+      extractUsernames(
+        refreshedDialog, users, avatars, exactTarget ? targetCount : null
       );
-      let added = addedBeforeScroll + addedAfterScroll;
+      let added = users.size - usersBeforeScroll;
       attempts += 1;
       sendCollectionState(true, `Scanning ${listType}: ${users.size} usernames found`, {
         listType, count: users.size, attempts
       });
 
-      if (targetCount !== null && users.size >= targetCount) break;
+      if (exactTarget && targetCount !== null && users.size >= targetCount) break;
 
       if (added === 0) {
-        added = await waitForNewUsernames(listType, users, avatars) ? 1 : 0;
-        if (targetCount !== null && users.size >= targetCount) break;
-        if (added === 0 && targetCount !== null &&
-            targetCount - users.size === 1 && !finalRecoveryAttempted) {
-          finalRecoveryAttempted = true;
-          const visibleLinks = [
-            ...refreshedDialog.querySelectorAll("a[href]")
-          ].filter((link) => link.offsetParent !== null);
-          visibleLinks[visibleLinks.length - 1]?.scrollIntoView({ block: "end" });
-          refreshedContainer.scrollTop = refreshedContainer.scrollHeight;
-          refreshedContainer.dispatchEvent(new WheelEvent("wheel", {
-            bubbles: true,
-            cancelable: true,
-            deltaY: Math.max(refreshedContainer.clientHeight, 300)
-          }));
-          if (await waitForNewUsernames(listType, users, avatars)) {
-            if (users.size >= targetCount) break;
-            continue;
+        if (!waitedForIdle) {
+          waitedForIdle = true;
+          if (await waitForNewUsernames(
+            listType, users, avatars, targetCount, exactTarget
+          )) {
+            added = users.size - usersBeforeScroll;
           }
         }
-        if (added === 0) {
-          if (targetCount === null) break;
-          const error = new Error(
-            `${listType} list showed no new usernames after scrolling; ` +
-            `${users.size} collected; Instagram shows ${targetCount}. ` +
-            "The snapshot is partial."
-          );
-          error.collectedUsernames = [...users].sort();
-          throw error;
+
+        if (exactTarget && targetCount !== null && users.size >= targetCount) break;
+        if (added > 0) {
+          stalledScrolls = 0;
+          waitedForIdle = false;
+          continue;
         }
+
+        stalledScrolls += 1;
+        const reachedMinimum = targetCount === null || users.size >= targetCount;
+        const allowedStalls = exactTarget || !reachedMinimum
+          ? MAX_EXACT_COUNT_STALLS
+          : END_OF_LIST_CONFIRMATION_STALLS;
+        if (stalledScrolls >= allowedStalls) {
+          if (targetCount !== null && !reachedMinimum) {
+            const expected = exactTarget
+              ? `${targetCount}`
+              : `at least ${targetCount}`;
+            const error = new Error(
+              `Only ${users.size} ${listType} were collected; Instagram shows ${expected}. ` +
+              "No new usernames after scrolling and retrying. The snapshot is partial."
+            );
+            error.collectedUsernames = [...users].sort();
+            throw error;
+          }
+          break;
+        }
+
+        const recoveryDialog = findDialog();
+        if (!recoveryDialog) {
+          throw new Error(`${listType} dialog closed during scan.`);
+        }
+        const recoveryContainer = findScrollContainer(recoveryDialog);
+        const visibleLinks = [...recoveryDialog.querySelectorAll("a[href]")]
+          .filter((link) => usernameFromHref(link.getAttribute("href")));
+        const lastLink = visibleLinks[visibleLinks.length - 1];
+        lastLink?.scrollIntoView({ block: "end" });
+        const recoveryStep = Math.max(
+          240, Math.floor(Math.max(recoveryContainer.clientHeight, 300) * 0.85)
+        );
+        recoveryContainer.scrollTop = Math.min(
+          recoveryContainer.scrollTop + recoveryStep,
+          Math.max(0, recoveryContainer.scrollHeight - recoveryContainer.clientHeight)
+        );
+        (lastLink || recoveryContainer).dispatchEvent(new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: recoveryStep
+        }));
+        continue;
+      } else {
+        stalledScrolls = 0;
+        waitedForIdle = false;
+      }
+
+      if (exactTarget && targetCount !== null && users.size >= targetCount) {
+        break;
       }
     }
     if (attempts >= 400 && !state.stopRequested) {
@@ -300,13 +341,17 @@ const ext = globalThis.browser ?? globalThis.chrome;
     return Boolean(match && !/[kmb+]/i.test(match[1]));
   }
 
-  async function waitForNewUsernames(listType, users, avatars) {
+  async function waitForNewUsernames(
+    listType, users, avatars, targetCount = null, exactTarget = false
+  ) {
     const deadline = Date.now() + NO_NEW_USER_WAIT_MS;
     while (Date.now() < deadline) {
       await sleep(250);
       const dialog = findDialog();
       if (!dialog) throw new Error(`${listType} dialog closed during scan.`);
-      if (extractUsernames(dialog, users, avatars) > 0) return true;
+      if (extractUsernames(
+        dialog, users, avatars, exactTarget ? targetCount : null
+      ) > 0) return true;
     }
     return false;
   }
@@ -364,6 +409,10 @@ const ext = globalThis.browser ?? globalThis.chrome;
         followers: headerTotal("followers"),
         following: headerTotal("following")
       },
+      exactHeaderTotals: {
+        followers: headerTotalIsExact("followers"),
+        following: headerTotalIsExact("following")
+      },
       headerTotalLabels: {
         followers: headerTotalLabel("followers"),
         following: headerTotalLabel("following")
@@ -375,12 +424,10 @@ const ext = globalThis.browser ?? globalThis.chrome;
         sendCollectionState(true, `Opening ${listType}...`);
         await openList(listType);
         const headerTotalCount = result.headerTotals[listType];
-        const exactHeaderTotal = headerTotalIsExact(listType)
-          ? headerTotalCount
-          : null;
+        const exactHeaderTotal = result.exactHeaderTotals[listType];
         try {
           result[listType] = await scanDialog(
-            listType, result.avatars, exactHeaderTotal
+            listType, result.avatars, headerTotalCount, exactHeaderTotal
           );
         } catch (error) {
           if (Array.isArray(error.collectedUsernames)) {
@@ -390,11 +437,11 @@ const ext = globalThis.browser ?? globalThis.chrome;
         }
         if (
           headerTotalCount !== null &&
-          (exactHeaderTotal !== null
-            ? result[listType].length !== exactHeaderTotal
+          (exactHeaderTotal
+            ? result[listType].length !== headerTotalCount
             : result[listType].length < headerTotalCount)
         ) {
-          const expected = exactHeaderTotal === null
+          const expected = !exactHeaderTotal
             ? `at least ${headerTotalCount}`
             : `${headerTotalCount}`;
           throw new Error(
