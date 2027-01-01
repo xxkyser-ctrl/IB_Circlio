@@ -100,6 +100,7 @@ function makeHarness(family, {
   stuckScroll = false,
   scrollableDecoy = false,
   scrollableRows = false,
+  ignoredBottomScrolls = 0,
   visibleLinkCount = 10
 }) {
   const lists = {
@@ -130,6 +131,7 @@ function makeHarness(family, {
         currentList = listType;
         const list = lists[listType];
         let scrollTop = 0;
+        let bottomScrollAttempts = 0;
         const container = {
           clientHeight: 100,
           parentElement: null,
@@ -146,7 +148,10 @@ function makeHarness(family, {
           },
           dispatchEvent() {
             if (this.scrollTop + this.clientHeight >= this.scrollHeight - 10) {
-              list.maybeLoadMore(schedule);
+              bottomScrollAttempts += 1;
+              if (bottomScrollAttempts > ignoredBottomScrolls) {
+                list.maybeLoadMore(schedule);
+              }
             }
           }
         };
@@ -372,7 +377,10 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(response.ok, true);
     assert.equal(response.collection.complete, false);
     assert.equal(extension.savedCollection.followers.length, 433);
-    assert.match(response.error, /433 collected.*Instagram shows 434/i);
+    assert.match(
+      response.error,
+      /Only 433 followers were collected; Instagram shows 434/i
+    );
   });
 
   test(`${family}: collects 434 accounts when only 14 are initially visible`, async () => {
@@ -392,6 +400,26 @@ for (const family of ["chrome", "firefox"]) {
     assert.equal(response.collection.complete, true, response.error || "snapshot was incomplete");
     assert.equal(extension.savedCollection.followers.length, 434);
     assert.equal(extension.savedCollection.following.length, 230);
+  });
+
+  test(`${family}: retries bottom scrolling until the exact Instagram total is collected`, async () => {
+    const extension = makeHarness(family, {
+      followerCount: 134,
+      followingCount: 3,
+      followerHeader: "134 followers",
+      ignoredBottomScrolls: 2,
+      visibleLinkCount: 14
+    });
+
+    const response = await extension.startCollection();
+
+    assert.equal(response.ok, true);
+    assert.equal(response.collection.complete, true, response.error || "snapshot was incomplete");
+    assert.equal(extension.savedCollection.followers.length, 134);
+    assert.deepEqual(
+      Array.from(extension.savedCollection.followers).sort(),
+      extension.lists.followers.users
+    );
   });
 
   test(`${family}: saves a partial snapshot promptly when scrolling stalls before the end`, async () => {

@@ -2,6 +2,7 @@
 
 ## What's new
 
+- Use Instagram's profile count captured before opening either list as the collection target, retry gradual scrolling when loading stalls, and keep collecting approximate totals until the list end is confirmed.
 - Fix Instagram dialogs with scrollable account rows by selecting the list container that contains the most unique accounts, so collection can continue beyond the initially visible rows.
 - Stop a list scan after a scroll produces no new usernames, allowing one short wait for delayed Instagram rendering and one targeted retry when only one account is missing.
 - Report incomplete counts as partial snapshots instead of continuing to scroll without finding new accounts.
